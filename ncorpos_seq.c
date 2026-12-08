@@ -1,3 +1,11 @@
+/* ncorpos_seq.c — versão sequencial da simulação de N corpos (referência).
+ * A cada passo, calcular_forcas soma a gravidade de todos os pares, O(N²),
+ * e mover_corpos atualiza velocidade e posição (Euler semi-implícito).
+ * A energia total antes e depois e a soma de verificação servem para
+ * validar as versões paralelas.
+ * Uso: ./ncorpos_seq <corpos> <passos>
+ */
+
 #include<time.h>
 #include "ncorpos_comum.h"
 
