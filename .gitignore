@@ -1,0 +1,8 @@
+ncorpos_seq
+ncorpos_omp
+ncorpos_cuda
+cuda_u*
+cuda_rsqrt
+*.log
+.ipynb_checkpoints/
+__pycache__/
