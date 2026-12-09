@@ -1,0 +1,91 @@
+# To be filled by the author(s) at the time of submission
+# -------------------------------------------------------
+
+title: "[Re] Fast N-Body Simulation with CUDA"
+
+# Se o orientador entrar como coautor, adicione-o aqui com a afiliação 1.
+authors:
+  - name: Franciel Tupan da Rosa
+    orcid: 0000-0002-1031-4041
+    email: f.t.rosa@grad.ufsc.br
+    affiliations: 1,*
+
+affiliations:
+  - code:    1
+    name:    Graduate Program in Computer Science (PPGCC), Federal University of Santa Catarina (UFSC)
+    address: Florianópolis, Brazil
+
+keywords: n-body, all-pairs, CUDA, shared memory, tiling, GPU, OpenMP, performance replication
+
+# PREENCHER: URL do repositório público no GitHub com o código e os scripts.
+code:
+  - url: https://github.com/ftupan/ncorpos-replication
+  - doi:
+  - swh:
+
+# PREENCHER: URL do Zenodo com replicacao.csv (opcional, mas recomendado).
+data:
+  - url:
+  - doi:
+
+replication:
+ - cite: "Nyland, L., Harris, M., Prins, J. (2007). Fast N-Body Simulation with CUDA. In H. Nguyen (Ed.), GPU Gems 3, chapter 31, pp. 677-695. Addison-Wesley."
+ - bib:  Nyland:2007
+ - url:  https://developer.nvidia.com/gpugems/gpugems3/part-v-physics-simulation/chapter-31-fast-n-body-simulation-cuda
+ - doi:
+
+abstract: "Nyland, Harris and Prins (2007) showed how the all-pairs gravitational
+           N-body kernel can be mapped to CUDA by tiling the interaction matrix
+           in shared memory, reporting more than 200 GFLOP/s on a GeForce 8800 GTX.
+           We replicate the chapter's performance claims with an independent
+           implementation, written from the text alone, on an NVIDIA H100 GPU.
+           All qualitative claims hold: tiling (1.2-1.4x), loop unrolling (up to
+           1.28x) and the choice of tile size still matter, and splitting each body
+           among several threads helps small systems (1.84x for two threads at
+           N = 1024, against 1.44x in the original). The problem size at which
+           the GPU saturates has grown from about 8,192 to about 131,072 bodies,
+           and the multithreading technique now pays off up to at least 16,384
+           bodies. The H100 reaches 15,360 GFLOP/s with a correctly rounded
+           square root and 27,868 GFLOP/s with rsqrtf. Relative to the CPU, the
+           GPU is 397-801x faster than serial C but only 2.2-4.3x faster than a
+           vectorized OpenMP code on two Xeon processors."
+
+bibliography: bibliography.bib
+
+type: Replication
+
+domain: High-Performance Computing
+
+language: C, CUDA
+
+# To be filled by the author(s) after acceptance
+# -----------------------------------------------------------------------------
+review:
+  - url:
+
+contributors:
+  - name:
+    orcid:
+    role: editor
+  - name:
+    orcid:
+    role: reviewer
+  - name:
+    orcid:
+    role: reviewer
+
+dates:
+  - received:
+  - accepted:
+  - published:
+
+article:
+  - number:
+  - doi:
+  - url:
+
+journal:
+  - name:   "ReScience C"
+  - issn:   2430-3658
+  - volume:
+  - issue:

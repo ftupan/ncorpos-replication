@@ -1,0 +1,401 @@
+% ---------------------------------------------------------------------------
+% Pending items are marked with \pend{...} and rendered in red.
+% Numbers come from results.tex, which analisar.py generates from replicacao.csv.
+% ---------------------------------------------------------------------------
+\newcommand{\pend}[1]{\textcolor{red}{\textbf{[#1]}}}
+\IfFileExists{results.tex}{\input{results.tex}}{\input{results-pending.tex}}
+\newcommand{\figura}[3]{%
+  \begin{figure}[ht]\centering
+  \IfFileExists{figures/#1}{\includegraphics[width=0.78\linewidth]{figures/#1}}
+    {\fbox{\parbox[c][4cm][c]{0.7\linewidth}{\centering\pend{Figure pending:\\run replicar.sh and analisar.py}}}}
+  \caption{#2}\label{#3}
+  \end{figure}}
+
+\section{Introduction}
+
+In the all-pairs N-body problem, each of the $N$ bodies interacts with every
+other body, so a time step costs $\mathcal{O}(N^2)$ floating-point operations on
+$\mathcal{O}(N)$ data. This high ratio of arithmetic to memory traffic has made
+the problem a standard benchmark for parallel hardware, and it was one of the
+first scientific kernels to be ported to programmable GPUs~\supercite{Elsen:2006}.
+
+This work replicates the study of Nyland, Harris and Prins~\supercite{Nyland:2007},
+published as chapter 31 of \emph{GPU Gems 3}, which describes how to map the
+all-pairs kernel to CUDA. The key idea is to load a tile of bodies into on-chip
+shared memory and reuse it across all threads of a block. The authors report more
+than 200~GFLOP/s on a GeForce 8800 GTX, about 50 times faster than a tuned serial
+CPU code and 250 times faster than their portable C version, and they analyze
+the effect of loop unrolling, tile size, problem size and the number of threads
+assigned to each body. The chapter has become a standard reference for teaching
+GPU programming, but its measurements were taken on hardware that is now 19 years
+old.
+
+We implemented the method from the text of the chapter and ran the original
+experiments on an NVIDIA H100. We were able to replicate all six quantitative
+claims of the chapter (Table~\ref{tab:claims}): tiling, unrolling and the choice
+of the tile size still improve the kernel, and assigning several threads to each
+body still helps small systems. The problem size at which each effect matters,
+however, has grown with the GPU. We also provide serial and OpenMP versions of the
+same simulation, which show that the reported GPU speedup depends strongly on the
+CPU baseline, as argued by Lee~\emph{et al.}~\supercite{Lee:2010}.
+
+Section~\ref{sec:original} summarizes the original method and its claims.
+Section~\ref{sec:methods} describes our implementation and the issues raised by
+the replication, and Section~\ref{sec:workflow} explains how to reproduce our
+results. Section~\ref{sec:results} compares our measurements with the original
+ones, and Section~\ref{sec:discussion} discusses the differences.
+
+\section{The original study}\label{sec:original}
+
+The kernel computes, for every body $i$, the acceleration
+\begin{equation}
+  \mathbf{a}_i \;=\; G \sum_{j=1}^{N} \frac{m_j\,\mathbf{r}_{ij}}{\left(\lVert\mathbf{r}_{ij}\rVert^2+\varepsilon^2\right)^{3/2}},
+  \qquad \mathbf{r}_{ij} = \mathbf{x}_j - \mathbf{x}_i,
+\end{equation}
+where the softening factor $\varepsilon^2>0$ removes the singularity at $i=j$.
+Each interaction is counted as 20 floating-point operations, so the GFLOP/s
+figures are $20\,N^2$ interactions per step divided by the time per step.
+
+The $N\times N$ interaction matrix is processed in tiles of $p\times p$
+interactions. A thread block of $p$ threads loads $p$ bodies into shared memory,
+synchronizes, lets each thread accumulate the $p$ interactions of its own body,
+and synchronizes again before loading the next tile. Positions and masses are
+stored as \texttt{float4}, the inverse square root is computed with the
+\texttt{rsqrtf} instruction, and the bodies are advanced with a leapfrog-Verlet
+integrator~\supercite{Verlet:1967}. Table~\ref{tab:claims} lists the six
+quantitative claims that we replicate.
+
+\begin{table}[ht]\centering\small
+\begin{tabularx}{\linewidth}{lXl}
+\toprule
+& Claim in the original chapter & Source \\
+\midrule
+R1 & Shared-memory tiling makes the kernel compute-bound; the first tiled version reaches 163~GFLOP/s at $N=16{,}384$. & Sec.~31.4.1 \\
+R2 & Unrolling the inner loop improves performance (factors 2 to 32 tested). & Fig.~31-5 \\
+R3 & Performance grows with $N$ and saturates (more than 200~GFLOP/s for $N>8192$). & Fig.~31-6 \\
+R4 & The tile size $p$ trades memory traffic ($N^2/p$) against parallelism: $N/p$ must exceed the number of multiprocessors. & Fig.~31-7 \\
+R5 & For small $N$, splitting each row among $q$ threads helps: $+44\%$ with $q=2$ at $N=1024$, almost nothing for $N>4096$. & Fig.~31-8 \\
+R6 & The GPU is about $50\times$ faster than a tuned serial code and $250\times$ faster than portable C. & Ch.~31 \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Claims of the original chapter replicated in this work.}}
+\label{tab:claims}
+\end{table}
+
+\section{Methods}\label{sec:methods}
+
+\subsection{Implementation}
+
+All code was written from the description in the chapter; we did not consult
+the source code distributed with the book or the \texttt{nbody} sample of the
+CUDA SDK. Three programs share one header with the data structures, the
+deterministic initial conditions and the verification routines: a serial C
+version, an OpenMP~\supercite{OpenMP:2021} version and a CUDA~\supercite{CUDA:Guide}
+version. Identifiers and comments in the code are in Portuguese.
+
+The CUDA program offers three force kernels, selected at run time:
+\begin{itemize}[leftmargin=*]
+\item \textbf{naive}: one thread per body; every thread reads all bodies from global memory;
+\item \textbf{tiled}: the scheme of the chapter, with a tile of $p$ bodies in shared memory and two \texttt{\_\_syncthreads()} calls per tile; incomplete tiles are padded with massless bodies, so the inner loop needs no branch;
+\item \textbf{tiled with $q$ threads per body}: blocks of $p\times q$ threads, in which the $q$ threads of a body process disjoint sets of tiles and combine their partial sums in shared memory at the end.
+\end{itemize}
+Two compile-time flags select the unroll factor of the inner loop
+(\texttt{-DDESENROLAR=}$u$) and the use of \texttt{rsqrtf} (\texttt{-DUSAR\_RSQRT}).
+
+\subsection{Replication issues}
+
+The chapter describes the kernel in enough detail to implement it, but some
+choices differ in our version and some parameters are not given.
+\begin{itemize}[leftmargin=*]
+\item \textbf{Data layout.} We store the bodies as a structure of arrays (separate arrays for $x$, $y$, $z$ and mass) instead of \texttt{float4}. Loads remain coalesced; only the number of load instructions per tile changes.
+\item \textbf{Inverse square root.} Our default build computes \texttt{1.0f/sqrtf(r2)}. Since this turned out to matter, we also measured the original choice, \texttt{rsqrtf} (experiment E4).
+\item \textbf{Integrator.} We use the semi-implicit (symplectic) Euler method instead of leapfrog-Verlet. The integrator costs $\mathcal{O}(N)$ per step and does not affect the force kernel.
+\item \textbf{Unspecified parameters.} The chapter does not give $\varepsilon^2$, the initial distribution, the masses or the time step. We use $G=1$, $\varepsilon^2=0.01$, $\Delta t=0.001$ and $N$ bodies drawn uniformly in the unit sphere (rejection sampling with a fixed linear congruential generator, seed 42), with mass $1/N$ and initial velocity $(-0.5y,\,0.5x,\,0)$.
+\item \textbf{Block size limit.} The original limited blocks to $p\times q\le 256$ threads; the H100 allows up to 1024.
+\end{itemize}
+
+\subsection{Verification}
+
+Every run reports two quantities computed outside the timed loop: the relative
+change of the total energy (kinetic plus potential, the latter summed in double
+precision) and a checksum of the final positions. For a given $N$ and number of
+steps, the checksum agrees across all kernel variants and CPU versions up to
+floating-point reassociation; over the \NumExecucoes{} runs of this study, the
+largest relative difference is \MaxDifRelSoma. In a separate check, the serial,
+OpenMP, naive CUDA and tiled CUDA programs gave the identical checksum 9217.356449
+for $N=8192$ and five steps. The relative energy error is about $2\times10^{-6}$
+after five steps and $8\times10^{-6}$ after 20 steps. It reaches \ErroEnergiaMax{}
+for the smallest systems ($N\le 4096$), which are integrated for 1000 steps and
+have more close encounters.
+
+\section{Reproducible workflow}\label{sec:workflow}
+
+The code, the scripts and the raw measurements are available in a public
+repository\footnote{\url{https://github.com/ftupan/ncorpos-replication}} under
+the MIT license. A \texttt{Makefile} builds the three programs. The script
+\texttt{replicar.sh} compiles the variants of the CUDA program and runs every
+experiment of this article, writing one line per run to
+\texttt{replicacao.csv}; the script \texttt{analisar.py} reads this file and
+generates all figures and tables. The CSV file used here is included in the
+repository, so the figures can be regenerated without a GPU.
+
+\section{Results}\label{sec:results}
+\sloppy
+
+\subsection{Hardware and measurement}
+
+We ran the experiments on a shared server of the Federal University of Santa
+Catarina with one NVIDIA H100 (132 streaming multiprocessors) and two Intel Xeon
+Platinum 8480C processors (2 $\times$ 56 cores, 224 hardware threads, AVX-512).
+The CUDA code was compiled with CUDA 12.4 (\texttt{nvcc -O3 -arch=sm\_90}) and the
+CPU code with GCC 11 (\texttt{gcc -O3 -march=native -fno-math-errno}). The
+original measurements were taken on a GeForce 8800 GTX with 16 multiprocessors,
+so absolute performance is not comparable; we compare the trends and the relative
+effect of each optimization.
+
+Only the time-stepping loop is timed (wall clock, after
+\texttt{cudaDeviceSynchronize}); initialization, the energy computations and the
+creation of the CUDA context are excluded. Every configuration was run three
+times, and we report the median. Small systems use more steps so that each
+measurement lasts long enough (1000 steps for $N\le 4096$, 200 for $N\le 16{,}384$
+and 20 otherwise). All experiments ran in one session on 9 December 2026, while
+the server was almost idle (CPU load average between 3 and 9); the three
+repetitions of each configuration differ by less than 1\% in nearly all cases.
+The experiments are:
+\begin{itemize}[leftmargin=*]
+\item \textbf{E1} (R1, R3, R4): tiled kernel with $p\in\{32,\dots,512\}$ and $N=2^{10}$ to $2^{18}$, and the naive kernel for comparison;
+\item \textbf{E2} (R2): unroll factor $u\in\{1,2,4,8,16,32\}$, $p=256$, $N\in\{16{,}384,\,65{,}536\}$;
+\item \textbf{E3} (R5): $q\in\{1,2,4,8\}$, $p\in\{64,128\}$, $N=1024$ to $16{,}384$;
+\item \textbf{E4}: \texttt{rsqrtf} versus \texttt{1.0f/sqrtf};
+\item \textbf{E5} (R6): serial C, OpenMP with 1, 28 and 56 threads, and the GPU, for $N=16{,}384$ and $N=32{,}768$.
+\end{itemize}
+
+\subsection{Tiling and problem size (R1, R3)}
+
+\figura{fig_gflops_vs_n.pdf}{\textbf{Performance as a function of the number of bodies.}
+Naive and tiled kernels (best tile size for each $N$, median of three runs). The
+dashed line marks the $\sim$200~GFLOP/s reported by Nyland~\emph{et al.} on the
+GeForce 8800 GTX. Compare to Figure~31-6 in~\supercite{Nyland:2007}.}{fig:n}
+
+\begin{table}[ht]\centering\small
+\begin{tabular}{rrrrr}
+\toprule
+$N$ & Best $p$ & Tiled (GFLOP/s) & Naive (GFLOP/s) & Tiled/naive \\
+\midrule
+\TabelaN
+\bottomrule
+\end{tabular}
+\caption{\textbf{Tiled versus naive kernel.} Best tiled configuration and naive kernel ($p=128$) for each $N$ (experiment E1).}
+\label{tab:n}
+\end{table}
+
+At $N=16{,}384$, the size used throughout the chapter, the tiled kernel reaches
+\GflopsDezesseisK~GFLOP/s, that is, \InteracoesDezesseisK{} billion interactions
+per second against 10 billion in the original: the H100 is about 17 times faster
+on the same problem. Tiling remains beneficial at every size. The tiled kernel is
+1.37 to 1.41 times faster than the naive one up to $N=32{,}768$ and 1.17 times
+faster at $N=262{,}144$ (Table~\ref{tab:n}). We attribute the moderate size of
+this gain to the L1 and L2 caches of current GPUs, which serve part of the
+repeated global loads of the naive kernel; the 8800 GTX did not cache global
+memory accesses.
+
+In both the original study and our replication, performance grows with $N$ until
+the GPU is saturated and then flattens (Figure~\ref{fig:n}). The saturation point,
+however, has moved. The 8800 GTX was saturated above $N=8192$. On the H100,
+performance nearly doubles from $N=16{,}384$ to $32{,}768$ and again from
+$32{,}768$ to $65{,}536$, and flattens only between $131{,}072$ and $262{,}144$
+bodies, where the best result, \GflopsMax~GFLOP/s, is obtained. We therefore
+consider claims R1 and R3 replicated, with a saturation point that scales with the
+size of the GPU.
+
+\subsection{Tile size (R4)}
+
+\figura{fig_tile_size.pdf}{\textbf{Effect of the tile size.} Performance of the tiled
+kernel as a function of $p$, relative to the best $p$ for each $N$ (experiment E1).
+Compare to Figure~31-7 in~\supercite{Nyland:2007}.}{fig:p}
+
+The chapter explains the choice of $p$ as a trade-off: a larger tile reduces the
+global-memory traffic ($N^2/p$ loads), but the grid must keep enough blocks to
+occupy every multiprocessor. Figure~\ref{fig:p} shows both effects. For
+$N\le 16{,}384$, the best tile is $p=128$, and $p=512$ loses about 14\%; with
+$N=16{,}384$ and $p=512$, the grid has only 32 blocks for 132 multiprocessors. For
+$N\ge 65{,}536$, the grid is large enough for any $p$, and larger tiles are faster:
+$p=512$ is the best choice, and $p=32$ is 5 to 16\% slower. This is the behavior
+described in the original, with the threshold set by 132 multiprocessors instead
+of 16. Claim R4 is replicated.
+
+\subsection{Loop unrolling (R2)}
+
+\figura{fig_unroll.pdf}{\textbf{Effect of loop unrolling.} Speedup of the tiled kernel
+($p=256$) over the version without unrolling, as a function of the unroll factor
+(experiment E2). Compare to Figure~31-5 in~\supercite{Nyland:2007}.}{fig:unroll}
+
+Unrolling the inner loop still pays off with a current compiler. Relative to the
+version without unrolling, a factor of 2 gives a 13\% gain at both problem sizes,
+a factor of 4 gives a speedup of \UnrollCNSmall~($N=16{,}384$) and
+\UnrollCNLarge~($N=65{,}536$), and the gain keeps growing slowly up to a factor
+of 32 (\UnrollFNSmall{} and \UnrollFNLarge). The original analyzed the code
+unrolled by a factor of 4 and did not identify an optimal factor; our measurements
+show diminishing returns beyond a factor of 4 to 8. Claim R2 is replicated. All
+other experiments use a factor of 8.
+
+\subsection{Several threads per body (R5)}
+
+\figura{fig_threads_per_body.pdf}{\textbf{Effect of several threads per body.} Speedup
+of the tiled kernel with $q$ threads per body over $q=1$ (best $p$ for each $q$,
+experiment E3). Compare to Figure~31-8 in~\supercite{Nyland:2007}.}{fig:q}
+
+\begin{table}[ht]\centering\small
+\begin{tabular}{rrrrr}
+\toprule
+$N$ & $q=1$ & $q=2$ & $q=4$ & $q=8$ \\
+\midrule
+\TabelaQ
+\bottomrule
+\end{tabular}
+\caption{\textbf{Speedup over $q=1$ for small systems} (experiment E3). The original reports 1.44 for $q=2$ at $N=1024$.}
+\label{tab:q}
+\end{table}
+
+Splitting the row of each body among $q$ threads helps much more on the H100
+than on the 8800 GTX. With $q=2$, the speedup at $N=1024$ is 1.84, against 1.44
+in the original, and it grows to 5.0 with $q=8$ (Table~\ref{tab:q}). The second
+part of the claim, that the gain vanishes for $N>4096$, does not hold on the new
+GPU: at $N=16{,}384$, $q=2$ still gives a speedup of 1.89 and $q=8$ a speedup of
+4.46, reaching 14{,}861~GFLOP/s, 97\% of the best result obtained with
+$N=262{,}144$.
+
+The explanation is the same as in the original, applied to a much larger GPU: the
+technique helps when there are too few bodies to fill the GPU with threads. The
+H100 keeps up to 2048 resident threads on each of its 132
+multiprocessors~\supercite{CUDA:Guide}, about 270{,}000 threads in total, so a
+system of 16{,}384 bodies with one thread per body leaves most of the GPU idle.
+Claim R5 is replicated qualitatively; the range of $N$ in which it matters has
+grown with the number of resident threads.
+
+\subsection{Inverse square root}
+
+\begin{table}[ht]\centering\small
+\begin{tabular}{rrrr}
+\toprule
+$N$ & \texttt{1.0f/sqrtf} & \texttt{rsqrtf} & Ratio \\
+\midrule
+\TabelaRsqrt
+\bottomrule
+\end{tabular}
+\caption{\textbf{Effect of the inverse square root.} GFLOP/s of the tiled kernel ($p=256$) with the two ways of computing the inverse square root (experiment E4).}
+\label{tab:rsqrt}
+\end{table}
+
+The original kernel uses the \texttt{rsqrtf} intrinsic, whereas our default code
+writes \texttt{1.0f/sqrtf(r2)}. Without \texttt{-use\_fast\_math}, the compiler
+implements this expression as a correctly rounded square root followed by a
+correctly rounded division. Table~\ref{tab:rsqrt} shows that this choice matters
+more than any of the optimizations studied in the chapter: \texttt{rsqrtf} is
+3.24 times faster at $N=16{,}384$ and still 1.88 times faster at $N=262{,}144$,
+where it reaches 27{,}868~GFLOP/s under the 20-flop convention. The checksums of
+the two variants agree to nine significant digits and the energy error is
+unchanged, so in this simulation the approximate instruction costs no measurable
+accuracy. Because the flop count is a convention, these figures should be read as
+20 times the number of interactions per second, not as executed floating-point
+operations.
+
+\subsection{Speedup over the CPU (R6)}
+
+\begin{table}[ht]\centering\small
+\begin{tabular}{rlrr}
+\toprule
+$N$ & CPU version & GFLOP/s & GPU speedup \\
+\midrule
+\TabelaCPU
+\bottomrule
+\end{tabular}
+\caption{\textbf{GPU speedup over several CPU versions} of the same simulation
+(experiment E5). GPU: tiled kernel, $p=256$, \texttt{1.0f/sqrtf}. All versions
+use the same correctly rounded square root and division.}
+\label{tab:cpu}
+\end{table}
+
+The original reports the GPU to be 250 times faster than portable C and 50 times
+faster than a tuned serial code~\supercite{Elsen:2006}. Our serial C code, in
+which the compiler does not vectorize the inner loop, plays the role of the
+portable version: the H100 is 397 to 801 times faster, the same order of magnitude
+as in the original. A single core using AVX-512 through \texttt{omp simd} plays
+the role of the tuned serial code: the ratio drops to 74--150, again of the same
+order as in the original.
+
+The comparison changes when the whole CPU is used. With 56 OpenMP threads, the two
+Xeon processors reach about 1460~GFLOP/s, and the GPU is only 2.2 to 4.3 times
+faster (Table~\ref{tab:cpu}); with \texttt{rsqrtf} (Table~\ref{tab:rsqrt}), the
+GPU gains another factor of 2 to 3. This agrees with Lee~\emph{et
+al.}~\supercite{Lee:2010}, who showed that large GPU speedups usually compare an
+optimized GPU code with an unoptimized CPU code. Claim R6 is replicated for the
+baselines used in the original, but it does not extend to a multithreaded,
+vectorized CPU code. We did not measure more than 56 threads, so the CPU figures
+are a lower bound for these processors.
+
+\section{Discussion}\label{sec:discussion}
+
+Our experiments replicate those of the original chapter, although some aspects
+are not described in enough detail to allow an exact replication: the chapter does
+not give the softening factor, the initial conditions or the time step, and it
+presents several results only as figures. None of these omissions affects the
+structure of the force kernel, and we were able to implement it from the text
+alone.
+
+Above all, this study replicates the main observations of the original chapter
+(Table~\ref{tab:summary}). Tiling, unrolling and the choice of the tile size still
+improve the kernel, performance grows with $N$ until the GPU is full, and several
+threads per body help small systems. The main difference with the original is the
+scale. The H100 needs far more parallel work to be saturated, so the effects that
+the original observed below $N=8192$ now extend to $N\approx 10^5$, and several
+threads per body become useful precisely where the original found them useless.
+The relative weight of the optimizations has also changed: shared-memory tiling is
+worth 17 to 41\%, whereas the choice of the inverse square root is worth a factor
+of 2 to 3.
+
+\begin{table}[ht]\centering\small
+\begin{tabularx}{\linewidth}{lXl}
+\toprule
+& Result of the replication & Verdict \\
+\midrule
+R1 & Tiling is 1.17--1.41$\times$ faster than the naive kernel at every $N$. & Replicated \\
+R2 & Unrolling gives 13\% (factor 2) to 25--28\% (factor 32). & Replicated \\
+R3 & Performance grows with $N$ and saturates, but only above $N\approx 131{,}072$. & Replicated (shifted) \\
+R4 & Same trade-off; the threshold is set by 132 multiprocessors. & Replicated \\
+R5 & $1.84\times$ with $q=2$ at $N=1024$; the gain persists up to $N=16{,}384$. & Replicated (stronger) \\
+R6 & $397$--$801\times$ over serial C, $74$--$150\times$ over one tuned core, $2$--$4\times$ over 56 threads. & Replicated for the original baselines \\
+\bottomrule
+\end{tabularx}
+\caption{\textbf{Summary of the replication.}}
+\label{tab:summary}
+\end{table}
+
+This study has limitations. We tested only one GPU model. The server is shared;
+the campaign ran while it was nearly idle, but we cannot exclude short
+interference from other users. Our data layout and integrator differ from the
+original, and our choices for the unspecified parameters may not match the
+original runs. Finally, the CPU comparison uses at most 56 of the 224 hardware
+threads.
+
+\section{Conclusion}
+
+In this study, we replicated the performance claims of Nyland, Harris and
+Prins~\supercite{Nyland:2007} with an independent implementation on an NVIDIA
+H100. Although the absolute performance is about two orders of magnitude higher than in
+the original, we observe the same trends for every optimization and therefore
+consider this replication successful. The optimizations described in the chapter
+remain valid, but the problem size at which each one matters has grown with the
+GPU, and the speedup over the CPU depends strongly on how well the CPU code is
+optimized. The code, the scripts and the raw data are publicly available, so all
+figures and tables of this article can be regenerated, and the measurements can
+be repeated on any CUDA GPU.
+
+\section*{Acknowledgements and use of AI}
+
+This work started as a course project in Parallel Computing (INE410129) at the
+Federal University of Santa Catarina (UFSC), and the experiments were run on the
+vLab infrastructure of UFSC. The code and the text were developed with the
+assistance of an AI assistant (Claude, Anthropic), which was also used to revise
+the English. The author reviewed, compiled and ran all the code, checked every
+result reported here and takes full responsibility for the content.

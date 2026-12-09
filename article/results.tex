@@ -1,0 +1,49 @@
+% gerado por analisar.py — não editar à mão
+\newcommand{\TabelaN}{%
+1{,}024 & 128 & 201 & 147 & 1.37 \\
+2{,}048 & 128 & 410 & 295 & 1.39 \\
+4{,}096 & 128 & 831 & 594 & 1.40 \\
+8{,}192 & 128 & 1{,}668 & 1{,}193 & 1.40 \\
+16{,}384 & 128 & 3{,}349 & 2{,}382 & 1.41 \\
+32{,}768 & 256 & 6{,}391 & 4{,}591 & 1.39 \\
+65{,}536 & 512 & 11{,}545 & 8{,}905 & 1.30 \\
+131{,}072 & 512 & 14{,}747 & 11{,}345 & 1.30 \\
+262{,}144 & 512 & 15{,}360 & 13{,}129 & 1.17 \\}
+\newcommand{\GflopsDezesseisK}{3{,}349}
+\newcommand{\InteracoesDezesseisK}{167}
+\newcommand{\GflopsMax}{15{,}360}
+\newcommand{\NGflopsMax}{262{,}144}
+\newcommand{\UnrollANSmall}{1.00}
+\newcommand{\UnrollBNSmall}{1.13}
+\newcommand{\UnrollCNSmall}{1.22}
+\newcommand{\UnrollDNSmall}{1.25}
+\newcommand{\UnrollENSmall}{1.27}
+\newcommand{\UnrollFNSmall}{1.28}
+\newcommand{\UnrollANLarge}{1.00}
+\newcommand{\UnrollBNLarge}{1.13}
+\newcommand{\UnrollCNLarge}{1.20}
+\newcommand{\UnrollDNLarge}{1.23}
+\newcommand{\UnrollENLarge}{1.24}
+\newcommand{\UnrollFNLarge}{1.25}
+\newcommand{\TabelaQ}{%
+1{,}024 & 1.00 & 1.84 & 3.21 & 4.99 \\
+2{,}048 & 1.00 & 1.88 & 3.41 & 5.62 \\
+4{,}096 & 1.00 & 1.91 & 3.53 & 5.98 \\
+8{,}192 & 1.00 & 1.91 & 3.56 & 6.12 \\
+16{,}384 & 1.00 & 1.89 & 3.30 & 4.46 \\}
+\newcommand{\TabelaRsqrt}{%
+16{,}384 & 3{,}227 & 10{,}473 & 3.24 \\
+65{,}536 & 11{,}365 & 25{,}806 & 2.27 \\
+262{,}144 & 14{,}813 & 27{,}868 & 1.88 \\}
+\newcommand{\TabelaCPU}{%
+16{,}384 & Serial C (no SIMD) & 8.0 & 397 \\
+16{,}384 & OpenMP, 1 thread + SIMD & 42.5 & 74 \\
+16{,}384 & OpenMP, 28 threads + SIMD & 1{,}040.7 & 3.0 \\
+16{,}384 & OpenMP, 56 threads + SIMD & 1{,}458.8 & 2.2 \\
+32{,}768 & Serial C (no SIMD) & 8.0 & 801 \\
+32{,}768 & OpenMP, 1 thread + SIMD & 42.3 & 150 \\
+32{,}768 & OpenMP, 28 threads + SIMD & 1{,}031.0 & 6.2 \\
+32{,}768 & OpenMP, 56 threads + SIMD & 1{,}465.5 & 4.3 \\}
+\newcommand{\MaxDifRelSoma}{1.1e-08}
+\newcommand{\ErroEnergiaMax}{1.9e-03}
+\newcommand{\NumExecucoes}{366}

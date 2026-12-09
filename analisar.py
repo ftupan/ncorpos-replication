@@ -64,13 +64,13 @@ macro("NGflopsMax", f"{int(melhor.loc[melhor.gflops.idxmax(), 'n']):,}".replace(
 # ---------- Figura 2: tamanho do tile p (R4) ----------
 fig, ax = plt.subplots(figsize=(4.6, 3.0))
 cores = [LA, AZ, ES, CI]
-for cor, n in zip(cores, [1024, 4096, 16384, 65536]):
+for cor, n in zip(cores + ["#5b8fd6"], [1024, 4096, 16384, 65536, 262144]):
     x = tile[tile.n == n].sort_values("bloco")
     if len(x):
-        ax.plot(x.bloco, x.gflops, "-o", color=cor, ms=4, label=f"$N$ = {n:,}")
+        ax.plot(x.bloco, x.gflops / x.gflops.max(), "-o", color=cor, ms=4, label=f"$N$ = {n:,}")
 ax.set_xscale("log", base=2); ax.set_xticks([32, 64, 128, 256, 512]); ax.set_xticklabels(["32", "64", "128", "256", "512"])
-ax.set_xlabel("Tile size $p$ (threads per block)"); ax.set_ylabel("GFLOP/s")
-ax.legend(frameon=False, fontsize=8)
+ax.set_xlabel("Tile size $p$ (threads per block)"); ax.set_ylabel("GFLOP/s relative to the best $p$")
+ax.legend(frameon=False, fontsize=7, loc="lower center", ncol=2)
 salva(fig, "fig_tile_size.pdf")
 
 # ---------- Figura 3: desenrolamento (R2) ----------
@@ -126,7 +126,9 @@ if len(e5):
         def lin(rotulo, e):
             v = g(e)
             if len(v):
-                linhas.append(f"{n:,} & {rotulo} & {v.iloc[0]:,.1f} & {gpu/v.iloc[0]:,.0f} \\\\".replace(",", "{,}"))
+                sp = gpu / v.iloc[0]
+                spf = f"{sp:.1f}" if sp < 10 else f"{sp:,.0f}"
+                linhas.append(f"{n:,} & {rotulo} & {v.iloc[0]:,.1f} & {spf} \\\\".replace(",", "{,}").replace("OpenMP{,}", "OpenMP,"))
         lin("Serial C (no SIMD)", "E5_seq")
         lin("OpenMP, 1 thread + SIMD", "E5_omp_t1")
         lin("OpenMP, 28 threads + SIMD", "E5_omp_t28")
